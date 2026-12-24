@@ -96,6 +96,8 @@ button:disabled{opacity:.35;cursor:default}
 
 .bottom-dock{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:30;width:min(780px,calc(100% - 24px));display:grid;grid-template-columns:repeat(10,1fr);align-items:center;gap:2px;padding:6px 8px;border-radius:999px;background:var(--panel);backdrop-filter:blur(14px);border:1px solid var(--border);box-shadow:var(--shadow)}
 .bottom-dock button{justify-content:center;width:100%;padding:9px 2px;font-size:12.5px}
+  .bottom-dock{transition:transform .25s ease,opacity .25s}
+.bottom-dock.hidden{transform:translate(-50%,160%);opacity:0;pointer-events:none}
 .page-count{font-size:13px;font-weight:700;text-align:center}
 .menu select,.menu input[type=text]{width:100%;padding:8px;border:1px solid var(--border);border-radius:10px;font-size:13px;font-family:inherit}
 .menu input[type=color]{width:44px;height:28px;border:none;padding:0;background:none}
@@ -301,10 +303,10 @@ function toast(msg) {
 }
 
 /* ---------- Layout / zoom ---------- */
-let barVisible = true;
+let barVisible = true, dockVisible = true, autoHidden = false, barWas = true;
 function applyZoom() {
   const rect = stage.getBoundingClientRect();
-  const padTop = barVisible ? 70 : 14, padBot = 72;
+  const padTop = barVisible ? 70 : 14, padBot = dockVisible ? 72 : 14;
   stage.style.paddingTop = padTop + "px"; stage.style.paddingBottom = padBot + "px";
   if (autoFit) {
     const sx = (rect.width - 24) / BASE_W, sy = (rect.height - padTop - padBot) / BASE_H;
@@ -624,7 +626,22 @@ function setSidebar(open) {
 const sidebarOpen = () => !$("sidebar").classList.contains("collapsed");
 $("edgeTab").addEventListener("click", () => setSidebar(!sidebarOpen()));
 $("closeSidebarBtn").addEventListener("click", () => setSidebar(false));
-function setBar(show) {
+function hideChrome() {
+  if (autoHidden) return;
+  autoHidden = true; barWas = barVisible;
+  barVisible = false; dockVisible = false;
+  $("topBar").classList.add("hidden");
+  document.querySelector(".bottom-dock").classList.add("hidden");
+  closeMenus(); applyZoom();
+}
+function showChrome() {
+  if (!autoHidden) return;
+  autoHidden = false; barVisible = barWas; dockVisible = true;
+  $("topBar").classList.toggle("hidden", !barVisible);
+  document.querySelector(".bottom-dock").classList.remove("hidden");
+  applyZoom();
+      }
+  function setBar(show) {
   barVisible = show;
   $("topBar").classList.toggle("hidden", !show);
   $("toolsToggle").textContent = show ? "▼ Hide" : "▲ Tools";
@@ -705,9 +722,12 @@ function drawBox(a, b) {
 
 shell.addEventListener("pointerdown", (e) => {
   if (!e.isPrimary || busy) return;
+  
   closeMenus();
-  shell.setPointerCapture(e.pointerId);
-  const p = toCanvas(e);
+  if (autoHidden) { showChrome(); return; }
+  if (tool === "pen" || tool === "shape" || tool === "eraser") hideChrome();
+  shell.setPointerCapture(e.pointerId); 
+  const p = toCanvas(e); 
   if (tool === "hand") { handStart = { x: e.clientX, y: e.clientY, px: panX, py: panY }; return; }
   if (tool === "pen") {
     if (pen === "laser") { laserDown = true; laserPts.push({ ...p, t: performance.now(), brk: true }); return; }

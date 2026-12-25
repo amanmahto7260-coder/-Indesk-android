@@ -140,6 +140,7 @@ input[type=file]{display:none}
       <button class="tool" id="shapeBtn" data-tool="shape">◯ Shapes ▾</button>
       <button class="tool" id="selectToolBtn" title="Select, move and resize">⬚ Select</button>
      <button class="tool" id="textBtn" title="Type text">🔤 Text</button>
+      <button class="tool" id="noteBtn" title="Sticky note">📝 Note</button>
       <button id="objDupBtn" style="display:none" title="Duplicate selected">⧉</button>
       <button id="objDelBtn" class="danger" style="display:none" title="Delete selected">🗑</button>
       <button class="tool" id="handBtn" data-tool="hand" title="Slide pages by hand">✋ Hand</button>
@@ -389,6 +390,7 @@ function drawStroke(ctx, s, pulse = 1) {
     }
     case "text": {
       if (s.hidden) break;
+      if (s.note) { ctx.fillStyle = "#fde68a"; ctx.fillRect(pts[0].x - 10, pts[0].y - 10, pts[1].x - pts[0].x + 20, pts[1].y - pts[0].y + 20); ctx.fillStyle = "#1f2937"; }
       const x0 = pts[0].x, y0 = pts[0].y, W = pts[1].x - x0, H = pts[1].y - y0;
       const lines = s.text.split("\n"), lh = H / lines.length, fs = lh / 1.25;
       ctx.font = fs + "px system-ui, sans-serif"; ctx.textBaseline = "top";
@@ -571,6 +573,7 @@ function updateUI() {
   document.querySelectorAll("#shapeGrid .chip").forEach((c) => c.classList.toggle("active", c.dataset.shape === shape));
   $("handBtn").classList.toggle("active", tool === "hand");
     $("textBtn").classList.toggle("active", tool === "text");
+  $("noteBtn").classList.toggle("active", tool === "note");
   $("handBtn").textContent = tool === "hand" ? "🔓 ✋ Hand" : "🔒 ✋";
   { const pn = pen === "highlighter" ? lastPen : pen, on = tool === "pen" && pen !== "highlighter"; $("penBtn").textContent = PENS[pn].icon + (on ? ` ${PENS[pn].name} ▾` : ""); }
   $("hlBtn").textContent = "🖍" + (tool === "pen" && pen === "highlighter" ? " Highlighter ▾" : "");
@@ -744,7 +747,7 @@ shell.addEventListener("pointerdown", (e) => {
     drawLive(); return;
   }
   if (tool === "select") { selectDown(p); return; }
-  if (tool === "text") { e.preventDefault(); textTap = { p, x: e.clientX, y: e.clientY }; return; }
+  if (tool === "text"  || tool === "note") { e.preventDefault(); textTap = { p, x: e.clientX, y: e.clientY }; return; }
   if (tool === "shape") { shapeStart = p; shapeCur = p; return; }
   if (tool === "eraser") {
     showRing(e); erasePushed = false;
@@ -811,7 +814,7 @@ function endPointer(e) {
     return;
   }
   if (laserDown) { laserDown = false; return; }
-  if (tool === "text") { if (textTap) { const t = textTap; textTap = null; openTextEditor(t.p, t.x, t.y); } return; }
+  if (tool === "text"  || tool === "note") { if (textTap) { const t = textTap; textTap = null; openTextEditor(t.p, t.x, t.y); } return; }
   if (tool === "select") { if (selDrag && selDrag.moved) scheduleThumb(); selDrag = null; drawSel(); updateUI(); return; }
   if (tool === "shape" && shapeStart) { commitShape(toCanvas(e)); return; }
   if (tool === "pen" && activeStroke) {
@@ -1187,15 +1190,16 @@ function measureText(text, fs) {
   let w = 1; for (const l of text.split("\n")) w = Math.max(w, g.measureText(l).width);
   return w;
 }
-function makeTextStroke(text, pt, fs, col) {
+function makeTextStroke(text, pt, fs, col, note) {
   const n = text.split("\n").length, w = measureText(text, fs);
-  return { pen: "text", text, color: col, size: 2, hue: 0, pts: [{ x: pt.x, y: pt.y }, { x: pt.x + w, y: pt.y + n * fs * 1.25 }] };
+  return { pen: "text",  note: !!note,text, color: col, size: 2, hue: 0, pts: [{ x: pt.x, y: pt.y }, { x: pt.x + w, y: pt.y + n * fs * 1.25 }] };
 }
 function openTextEditor(p, px, py) {
   if (textBox) textBox.blur();
   const page = cur();
   const h = hitStroke(p.x, p.y), old = h && h.pen === "text" ? h : null;
   const r = shell.getBoundingClientRect(), sc = r.width / BASE_W;
+ const isNote = old ? !!old.note : tool === "note";
   let fs = TEXT_SIZE, left = px, top = py, col = color;
   if (old) {
     const n = old.text.split("\n").length;
@@ -1208,6 +1212,13 @@ function openTextEditor(p, px, py) {
   ta.value = old ? old.text : "";
   ta.style.cssText = "position:fixed;z-index:70;margin:0;padding:0;border:1px dashed #2563eb;outline:none;resize:none;overflow:hidden;white-space:pre;background:rgba(127,127,127,.18);user-select:text;-webkit-user-select:text;touch-action:auto;font-family:system-ui,sans-serif;line-height:1.25;"
     + `left:${left}px;top:${top}px;font-size:${fs * sc}px;color:${col};`;
+    if (isNote) {
+    ta.style.background = "#fde68a";
+    ta.style.color = "#1f2937";
+    ta.style.padding = "8px";
+    ta.style.borderRadius = "4px";
+    ta.style.border = "1px solid #f59e0b";
+    }
   done.textContent = "✓ Done";
   done.style.cssText = "position:fixed;z-index:71;background:#2563eb;color:#fff;border-radius:999px;padding:6px 12px;";
   const fit = () => {
@@ -1228,8 +1239,8 @@ function openTextEditor(p, px, py) {
     if (old) {
       old.hidden = false;
       const i = arr.indexOf(old);
-      if (i >= 0 && text !== old.text) { push(); if (text) arr[i] = makeTextStroke(text, old.pts[0], fs, old.color); else arr.splice(i, 1); }
-    } else if (text) { push(); arr.push(makeTextStroke(text, p, fs, col)); }
+      if (i >= 0 && text !== old.text) { push(); if (text) arr[i] = makeTextStroke(text, old.pts[0], fs, old.color, old.note); else arr.splice(i, 1); }
+    } else if (text) { push(); arr.push(makeTextStroke(text, p, fs, col, isNote)); }
     if (page === cur()) redrawStatic();
     updateUI(); scheduleThumb();
   });
@@ -1238,6 +1249,7 @@ function openTextEditor(p, px, py) {
   setTimeout(() => ta.focus(), 30);
 }
 $("textBtn").addEventListener("click", () => { tool = "text"; closeMenus(); updateUI(); toast("Tap the page to type. Use Select to move or resize."); });
+    $("noteBtn").addEventListener("click", () => { tool = "note"; closeMenus(); updateUI(); toast("Tap the page to add a sticky note."); });
 
   /* ---------- Init ---------- */
 applyZoom(); buildThumbs(); renderPage();

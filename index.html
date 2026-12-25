@@ -139,6 +139,7 @@ input[type=file]{display:none}
       <button class="tool" id="eraserBtn" data-tool="eraser">🧽 Eraser ▾</button>
       <button class="tool" id="shapeBtn" data-tool="shape">◯ Shapes ▾</button>
       <button class="tool" id="selectToolBtn" title="Select, move and resize">⬚ Select</button>
+     <button class="tool" id="textBtn" title="Type text">🔤 Text</button>
       <button id="objDupBtn" style="display:none" title="Duplicate selected">⧉</button>
       <button id="objDelBtn" class="danger" style="display:none" title="Delete selected">🗑</button>
       <button class="tool" id="handBtn" data-tool="hand" title="Slide pages by hand">✋ Hand</button>
@@ -386,6 +387,17 @@ function drawStroke(ctx, s, pulse = 1) {
       if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, s.size / 2, 0, 7); ctx.fill(); }
       break;
     }
+    case "text": {
+      if (s.hidden) break;
+      const x0 = pts[0].x, y0 = pts[0].y, W = pts[1].x - x0, H = pts[1].y - y0;
+      const lines = s.text.split("\n"), lh = H / lines.length, fs = lh / 1.25;
+      ctx.font = fs + "px system-ui, sans-serif"; ctx.textBaseline = "top";
+      let nat = 1; for (const l of lines) nat = Math.max(nat, ctx.measureText(l).width);
+      ctx.translate(x0, y0); ctx.scale(W / nat, 1);
+      lines.forEach((l, i) => ctx.fillText(l, 0, i * lh + (lh - fs) / 2));
+      break;
+    }
+    
     default:
       smoothPath(ctx, pts); ctx.stroke();
   }
@@ -558,6 +570,7 @@ function updateUI() {
   $("shapeFillBtn").classList.toggle("active", shapeFill);
   document.querySelectorAll("#shapeGrid .chip").forEach((c) => c.classList.toggle("active", c.dataset.shape === shape));
   $("handBtn").classList.toggle("active", tool === "hand");
+    $("textBtn").classList.toggle("active", tool === "text");
   $("handBtn").textContent = tool === "hand" ? "🔓 ✋ Hand" : "🔒 ✋";
   { const pn = pen === "highlighter" ? lastPen : pen, on = tool === "pen" && pen !== "highlighter"; $("penBtn").textContent = PENS[pn].icon + (on ? ` ${PENS[pn].name} ▾` : ""); }
   $("hlBtn").textContent = "🖍" + (tool === "pen" && pen === "highlighter" ? " Highlighter ▾" : "");
@@ -731,6 +744,7 @@ shell.addEventListener("pointerdown", (e) => {
     drawLive(); return;
   }
   if (tool === "select") { selectDown(p); return; }
+  if (tool === "text") { e.preventDefault(); textTap = { p, x: e.clientX, y: e.clientY }; return; }
   if (tool === "shape") { shapeStart = p; shapeCur = p; return; }
   if (tool === "eraser") {
     showRing(e); erasePushed = false;
@@ -797,6 +811,7 @@ function endPointer(e) {
     return;
   }
   if (laserDown) { laserDown = false; return; }
+  if (tool === "text") { if (textTap) { const t = textTap; textTap = null; openTextEditor(t.p, t.x, t.y); } return; }
   if (tool === "select") { if (selDrag && selDrag.moved) scheduleThumb(); selDrag = null; drawSel(); updateUI(); return; }
   if (tool === "shape" && shapeStart) { commitShape(toCanvas(e)); return; }
   if (tool === "pen" && activeStroke) {
@@ -1059,6 +1074,7 @@ function hitStroke(x, y) {
   for (let i = arr.length - 1; i >= 0; i--) {
     const s = arr[i];
     if (s.pen === "eraser") continue;
+    if (s.pen === "text") { const b = bbox(s.pts); if (x >= b.L - 10 && x <= b.R + 10 && y >= b.T - 10 && y <= b.B + 10) return s; continue; }
     if (strokeHit(s, x, y, 14)) return s;
     if (s.pen === "shape" && s.fill) { const b = bbox(s.pts); if (x >= b.L && x <= b.R && y >= b.T && y <= b.B) return s; }
   }
@@ -1162,7 +1178,68 @@ stage.addEventListener("wheel", (e) => {
   zoomAbout(clampZ(zoom * Math.exp(-e.deltaY * 0.0015)), e.clientX, e.clientY);
 }, { passive: false });
 
-/* ---------- Init ---------- */
+/* ---------- Text tool ---------- */
+let textTap = null, textBox = null;
+const TEXT_SIZE = 40;
+function measureText(text, fs) {
+  const g = document.createElement("canvas").getContext("2d");
+  g.font = fs + "px system-ui, sans-serif";
+  let w = 1; for (const l of text.split("\n")) w = Math.max(w, g.measureText(l).width);
+  return w;
+}
+function makeTextStroke(text, pt, fs, col) {
+  const n = text.split("\n").length, w = measureText(text, fs);
+  return { pen: "text", text, color: col, size: 2, hue: 0, pts: [{ x: pt.x, y: pt.y }, { x: pt.x + w, y: pt.y + n * fs * 1.25 }] };
+}
+function openTextEditor(p, px, py) {
+  if (textBox) textBox.blur();
+  const page = cur();
+  const h = hitStroke(p.x, p.y), old = h && h.pen === "text" ? h : null;
+  const r = shell.getBoundingClientRect(), sc = r.width / BASE_W;
+  let fs = TEXT_SIZE, left = px, top = py, col = color;
+  if (old) {
+    const n = old.text.split("\n").length;
+    fs = (old.pts[1].y - old.pts[0].y) / n / 1.25;
+    left = r.left + old.pts[0].x * sc; top = r.top + old.pts[0].y * sc; col = old.color;
+    old.hidden = true; redrawStatic();
+  }
+  const ta = document.createElement("textarea"), done = document.createElement("button");
+  textBox = ta;
+  ta.value = old ? old.text : "";
+  ta.style.cssText = "position:fixed;z-index:70;margin:0;padding:0;border:1px dashed #2563eb;outline:none;resize:none;overflow:hidden;white-space:pre;background:rgba(127,127,127,.18);user-select:text;-webkit-user-select:text;touch-action:auto;font-family:system-ui,sans-serif;line-height:1.25;"
+    + `left:${left}px;top:${top}px;font-size:${fs * sc}px;color:${col};`;
+  done.textContent = "✓ Done";
+  done.style.cssText = "position:fixed;z-index:71;background:#2563eb;color:#fff;border-radius:999px;padding:6px 12px;";
+  const fit = () => {
+    const n = ta.value.split("\n").length;
+    ta.style.width = Math.max(120, measureText(ta.value, fs) * sc + 24) + "px";
+    ta.style.height = n * fs * 1.25 * sc + 4 + "px";
+    done.style.left = left + "px"; done.style.top = (top + n * fs * 1.25 * sc + 10) + "px";
+  };
+  ta.addEventListener("input", fit);
+  done.addEventListener("pointerdown", (ev) => ev.preventDefault());
+  done.addEventListener("click", () => ta.blur());
+  const born = Date.now();
+  ta.addEventListener("blur", () => {
+    if (Date.now() - born < 250) { ta.focus(); return; }
+    const text = ta.value.replace(/\s+$/, "");
+    textBox = null; ta.remove(); done.remove();
+    const arr = page.strokes, push = () => { page.history.push(arr.slice()); page.future = []; };
+    if (old) {
+      old.hidden = false;
+      const i = arr.indexOf(old);
+      if (i >= 0 && text !== old.text) { push(); if (text) arr[i] = makeTextStroke(text, old.pts[0], fs, old.color); else arr.splice(i, 1); }
+    } else if (text) { push(); arr.push(makeTextStroke(text, p, fs, col)); }
+    if (page === cur()) redrawStatic();
+    updateUI(); scheduleThumb();
+  });
+  document.body.appendChild(ta); document.body.appendChild(done);
+  fit();
+  setTimeout(() => ta.focus(), 30);
+}
+$("textBtn").addEventListener("click", () => { tool = "text"; closeMenus(); updateUI(); toast("Tap the page to type. Use Select to move or resize."); });
+
+  /* ---------- Init ---------- */
 applyZoom(); buildThumbs(); renderPage();
 </script>
 <script>
